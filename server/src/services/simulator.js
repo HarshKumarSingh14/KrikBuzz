@@ -1,7 +1,9 @@
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const env = require('../config/env');
-const { computeInningsStats } = require('./scoreboard');
+const { computeInningsStats, buildMatchScoreboard } = require('./scoreboard');
+const { scoreCompletedOver, getMatchLeaderboard } = require('./predictions');
+const { broadcastBall, broadcastLeaderboard } = require('./wsHub');
 
 const DEMO_MATCH_ID = 'demo';
 
@@ -208,6 +210,8 @@ async function generateNextBall(matchId) {
 
     const stats = computeInningsStats(inningsBalls);
     const over = Math.floor(stats.legalBalls / 6);
+    const deliveryCycle = match.currentCycle;
+    const deliveryInnings = match.currentInnings;
 
     const outcome = rollDeliveryOutcome();
     const ballInOver = outcome.isLegal ? (stats.legalBalls % 6) + 1 : null;
@@ -307,7 +311,38 @@ async function generateNextBall(matchId) {
 
     await match.save();
 
-    return { ball: ball.toDTO(), match };
+    const overCompleted = (outcome.isLegal && newLegalBalls % 6 === 0) || inningsEnded;
+    let overScoreResult = null;
+    let updatedLeaderboard = null;
+
+    if (overCompleted) {
+      overScoreResult = await scoreCompletedOver(
+        match.matchId,
+        deliveryCycle,
+        deliveryInnings,
+        over
+      );
+      updatedLeaderboard = await getMatchLeaderboard(match.matchId, deliveryCycle);
+    }
+
+    const ballDTO = ball.toDTO();
+    const matchSnapshot = await buildMatchScoreboard(match);
+
+    broadcastBall(match.matchId, ballDTO, matchSnapshot);
+
+    if (overCompleted && updatedLeaderboard) {
+      broadcastLeaderboard(match.matchId, {
+        matchId: match.matchId,
+        cycle: deliveryCycle,
+        innings: deliveryInnings,
+        over,
+        actualRuns: overScoreResult.actualRuns,
+        actualBucket: overScoreResult.actualBucket,
+        leaderboard: updatedLeaderboard,
+      });
+    }
+
+    return { ball: ballDTO, match, matchSnapshot, overCompleted };
   });
 }
 
