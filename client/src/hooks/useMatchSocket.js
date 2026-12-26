@@ -10,18 +10,21 @@ function buildWsUrl(matchId, sinceSeq) {
   return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${sinceSeq}`;
 }
 
-export function useMatchSocket(matchId, { onBall, onLeaderboard, onReconnectSync } = {}) {
+export function useMatchSocket(
+  matchId,
+  { onBall, onLeaderboard, onCommentary, onChat, onReconnectSync } = {}
+) {
   const [connectionStatus, setConnectionStatus] = useState('reconnecting');
   const [lastSeq, setLastSeq] = useState(0);
 
   const lastSeqRef = useRef(0);
   const seenSeqsRef = useRef(new Set());
   const attemptRef = useRef(0);
-  const callbacksRef = useRef({ onBall, onLeaderboard, onReconnectSync });
+  const callbacksRef = useRef({ onBall, onLeaderboard, onCommentary, onChat, onReconnectSync });
 
   useEffect(() => {
-    callbacksRef.current = { onBall, onLeaderboard, onReconnectSync };
-  }, [onBall, onLeaderboard, onReconnectSync]);
+    callbacksRef.current = { onBall, onLeaderboard, onCommentary, onChat, onReconnectSync };
+  }, [onBall, onLeaderboard, onCommentary, onChat, onReconnectSync]);
 
   useEffect(() => {
     if (!matchId) return undefined;
@@ -69,6 +72,10 @@ export function useMatchSocket(matchId, { onBall, onLeaderboard, onReconnectSync
           callbacksRef.current.onBall?.(msg);
         } else if (msg.type === 'leaderboard') {
           callbacksRef.current.onLeaderboard?.(msg);
+        } else if (msg.type === 'commentary') {
+          callbacksRef.current.onCommentary?.(msg);
+        } else if (msg.type === 'chat') {
+          callbacksRef.current.onChat?.(msg);
         }
       };
 

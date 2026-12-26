@@ -224,8 +224,24 @@ function broadcastLeaderboard(matchId, payload) {
   });
 }
 
+function broadcastCommentary(matchId, payload) {
+  dispatchToMatch(matchId, {
+    type: 'commentary',
+    ...payload,
+  });
+}
+
+function broadcastChat(matchId, messageDTO) {
+  dispatchToMatch(matchId, {
+    type: 'chat',
+    message: messageDTO,
+  });
+}
+
 module.exports = {
   attachWebSocketServer,
   broadcastBall,
   broadcastLeaderboard,
+  broadcastCommentary,
+  broadcastChat,
 };

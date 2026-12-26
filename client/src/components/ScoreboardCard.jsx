@@ -32,7 +32,10 @@ export default function ScoreboardCard({ match, connectionStatus }) {
       </div>
 
       {/* Main Score */}
-      <div className="flex items-end justify-between gap-4 border-b border-slate-800/80 pb-4">
+      <div
+        className="flex items-end justify-between gap-4 border-b border-slate-800/80 pb-4"
+        aria-live="polite"
+      >
         <div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold tracking-wider text-emerald-400 uppercase">

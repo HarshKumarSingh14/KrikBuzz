@@ -2,13 +2,18 @@ const express = require('express');
 const Match = require('../models/Match');
 const Ball = require('../models/Ball');
 const Prediction = require('../models/Prediction');
+const ChatMessage = require('../models/ChatMessage');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { createUserRateLimiter } = require('../middleware/rateLimit');
 const { buildMatchScoreboard } = require('../services/scoreboard');
 const {
   VALID_BUCKETS,
   checkOverPredictionLock,
   getMatchLeaderboard,
 } = require('../services/predictions');
+const { moderateChatMessage } = require('../services/moderation');
+const { answerMatchQuestion } = require('../services/askMatch');
+const { broadcastChat } = require('../services/wsHub');
 const {
   generateNextBall,
   startSimulation,
@@ -17,6 +22,11 @@ const {
 } = require('../services/simulator');
 
 const router = express.Router();
+
+const chatRateLimiter = createUserRateLimiter({
+  windowMs: 10000,
+  maxRequests: 5,
+});
 
 router.get('/', async (_req, res, next) => {
   try {
@@ -205,6 +215,97 @@ router.get('/:id/leaderboard', async (req, res, next) => {
       matchId: id,
       cycle: match.currentCycle,
       leaderboard,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/:id/chat', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const match = await Match.findOne({ matchId: id }).select('matchId').lean();
+    if (!match) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+
+    const recent = await ChatMessage.find({ matchId: id })
+      .sort({ timestamp: -1 })
+      .limit(50);
+
+    return res.json({
+      matchId: id,
+      messages: recent.reverse().map((m) => m.toDTO()),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/chat', authenticate, chatRateLimiter, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const match = await Match.findOne({ matchId: id }).select('matchId').lean();
+    if (!match) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+
+    const { text } = req.body || {};
+    if (typeof text !== 'string' || !text.trim()) {
+      return res.status(400).json({ error: 'Chat message text is required' });
+    }
+
+    const trimmedText = text.trim();
+    if (trimmedText.length > 500) {
+      return res.status(400).json({ error: 'Chat message must be 500 characters or fewer' });
+    }
+
+    const moderation = await moderateChatMessage(trimmedText);
+    if (!moderation.allowed) {
+      return res.status(422).json({
+        error: moderation.reason || 'Message blocked by AI moderation',
+      });
+    }
+
+    const saved = await ChatMessage.create({
+      matchId: id,
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      text: trimmedText,
+      timestamp: new Date(),
+    });
+
+    const dto = saved.toDTO();
+    broadcastChat(id, dto);
+
+    return res.status(201).json({
+      message: dto,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/ask', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const match = await Match.findOne({ matchId: id });
+    if (!match) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+
+    const { question } = req.body || {};
+    if (typeof question !== 'string' || !question.trim()) {
+      return res.status(400).json({ error: 'Question is required' });
+    }
+    if (question.trim().length > 500) {
+      return res.status(400).json({ error: 'Question must be 500 characters or fewer' });
+    }
+
+    const result = await answerMatchQuestion(match, question);
+    return res.json({
+      answer: result.answer,
     });
   } catch (err) {
     return next(err);

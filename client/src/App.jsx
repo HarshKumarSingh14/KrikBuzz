@@ -1,21 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
+import AskMatchPanel from './components/AskMatchPanel';
 import AuthModal from './components/AuthModal';
 import BallFeed from './components/BallFeed';
+import FanChatPanel from './components/FanChatPanel';
 import LeaderboardTab from './components/LeaderboardTab';
 import PredictionsPanel from './components/PredictionsPanel';
 import ScoreboardCard from './components/ScoreboardCard';
 import { useMatchSocket } from './hooks/useMatchSocket';
 import {
   clearStoredAuth,
+  fetchChatMessages,
   fetchLeaderboard,
   fetchMatches,
   fetchMyPredictions,
   getStoredAuth,
   saveStoredAuth,
+  sendChatMessage,
   submitPrediction,
 } from './lib/api';
 
 const MATCH_ID = 'demo';
+
+const SIDE_TABS = [
+  { id: 'predict', label: 'Predict' },
+  { id: 'leaderboard', label: 'Leaders' },
+  { id: 'chat', label: 'Chat' },
+  { id: 'ask', label: 'Ask AI' },
+];
+
+const MOBILE_TABS = [{ id: 'feed', label: 'Feed' }, ...SIDE_TABS];
 
 export default function App() {
   const [auth, setAuth] = useState(() => getStoredAuth());
@@ -33,8 +46,12 @@ export default function App() {
   const [predictions, setPredictions] = useState([]);
   const [predictionsLoading, setPredictionsLoading] = useState(false);
 
-  const [mobileTab, setMobileTab] = useState('feed'); // 'feed' | 'predict' | 'leaderboard'
-  const [desktopSideTab, setDesktopSideTab] = useState('predict'); // 'predict' | 'leaderboard'
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatLoading, setChatLoading] = useState(true);
+  const [chatError, setChatError] = useState('');
+
+  const [mobileTab, setMobileTab] = useState('feed');
+  const [desktopSideTab, setDesktopSideTab] = useState('predict');
 
   const loadMatch = useCallback(async () => {
     try {
@@ -65,6 +82,18 @@ export default function App() {
     }
   }, []);
 
+  const loadChat = useCallback(async () => {
+    try {
+      setChatError('');
+      const data = await fetchChatMessages(MATCH_ID);
+      setChatMessages(data.messages || []);
+    } catch (err) {
+      setChatError(err.message || 'Failed to load fan chat');
+    } finally {
+      setChatLoading(false);
+    }
+  }, []);
+
   const loadPredictions = useCallback(async (token) => {
     if (!token) {
       setPredictions([]);
@@ -88,7 +117,8 @@ export default function App() {
   useEffect(() => {
     loadMatch();
     loadLeaderboard();
-  }, [loadMatch, loadLeaderboard]);
+    loadChat();
+  }, [loadChat, loadLeaderboard, loadMatch]);
 
   useEffect(() => {
     loadPredictions(auth.token);
@@ -103,7 +133,6 @@ export default function App() {
         if (prev.some((b) => b.seq === incomingBall.seq)) {
           return prev;
         }
-        // Keep newest at top, sorted descending by seq, capped to recent 150 balls
         const next = [incomingBall, ...prev];
         next.sort((a, b) => b.seq - a.seq);
         return next.slice(0, 150);
@@ -125,6 +154,13 @@ export default function App() {
     [auth.token, loadLeaderboard, loadPredictions]
   );
 
+  const handleSocketCommentary = useCallback((msg) => {
+    if (!Number.isInteger(msg.seq) || !msg.commentary) return;
+    setBalls((prev) =>
+      prev.map((b) => (b.seq === msg.seq ? { ...b, commentary: msg.commentary } : b))
+    );
+  }, []);
+
   const handleSocketLeaderboard = useCallback(
     (msg) => {
       if (Array.isArray(msg.leaderboard)) {
@@ -137,17 +173,29 @@ export default function App() {
     [auth.token, loadPredictions]
   );
 
+  const handleSocketChat = useCallback((msg) => {
+    const incoming = msg.message;
+    if (!incoming || !incoming.id) return;
+    setChatMessages((prev) => {
+      if (prev.some((m) => m.id === incoming.id)) return prev;
+      return [...prev.slice(-99), incoming];
+    });
+  }, []);
+
   const handleReconnectSync = useCallback(() => {
     loadMatch();
     loadLeaderboard();
+    loadChat();
     if (auth.token) {
       loadPredictions(auth.token);
     }
-  }, [auth.token, loadLeaderboard, loadMatch, loadPredictions]);
+  }, [auth.token, loadChat, loadLeaderboard, loadMatch, loadPredictions]);
 
   const { connectionStatus } = useMatchSocket(MATCH_ID, {
     onBall: handleSocketBall,
+    onCommentary: handleSocketCommentary,
     onLeaderboard: handleSocketLeaderboard,
+    onChat: handleSocketChat,
     onReconnectSync: handleReconnectSync,
   });
 
@@ -170,20 +218,72 @@ export default function App() {
     }
   }
 
+  async function handleSendChatMessage(text) {
+    const res = await sendChatMessage(MATCH_ID, text, auth.token);
+    if (res.message) {
+      setChatMessages((prev) => {
+        if (prev.some((m) => m.id === res.message.id)) return prev;
+        return [...prev.slice(-99), res.message];
+      });
+    }
+  }
+
+  function renderSidePanel(activeTab) {
+    if (activeTab === 'predict') {
+      return (
+        <PredictionsPanel
+          match={match}
+          balls={balls}
+          user={auth.user}
+          predictions={predictions}
+          loading={predictionsLoading}
+          onSubmitPrediction={handleSubmitPrediction}
+          onRequireAuth={() => setAuthModalOpen(true)}
+        />
+      );
+    }
+    if (activeTab === 'leaderboard') {
+      return (
+        <LeaderboardTab
+          leaderboard={leaderboard}
+          loading={leaderboardLoading}
+          error={leaderboardError}
+          currentUserId={auth.user?.id}
+          onRetry={loadLeaderboard}
+        />
+      );
+    }
+    if (activeTab === 'chat') {
+      return (
+        <FanChatPanel
+          messages={chatMessages}
+          loading={chatLoading}
+          error={chatError}
+          user={auth.user}
+          onSendMessage={handleSendChatMessage}
+          onRequireAuth={() => setAuthModalOpen(true)}
+          onRetry={loadChat}
+        />
+      );
+    }
+    return <AskMatchPanel matchId={MATCH_ID} />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500 text-sm font-black text-slate-950">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500 text-sm font-black text-slate-950"
+            >
               KB
             </span>
-            <div>
-              <span className="text-base font-extrabold tracking-tight text-white">
-                Krikbuzz <span className="text-emerald-400">Live</span>
-              </span>
-            </div>
+            <span className="text-base font-extrabold tracking-tight text-white">
+              Krikbuzz <span className="text-emerald-400">Live</span>
+            </span>
           </div>
 
           {auth.user ? (
@@ -215,11 +315,14 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-5xl space-y-4 px-4 py-4 pb-10">
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-4 pb-10">
         {matchLoading ? (
           <div className="h-44 animate-pulse rounded-2xl border border-slate-800 bg-slate-900" />
         ) : matchError ? (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-center">
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-center"
+          >
             <p className="text-sm font-semibold text-rose-300">{matchError}</p>
             <button
               type="button"
@@ -234,122 +337,80 @@ export default function App() {
         )}
 
         {/* Mobile Segmented Tabs */}
-        <div className="grid grid-cols-3 rounded-2xl border border-slate-800 bg-slate-900 p-1 lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileTab('feed')}
-            className={`rounded-xl py-2 text-xs font-bold transition ${
-              mobileTab === 'feed'
-                ? 'bg-emerald-500 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
+        <nav aria-label="Match sections" className="lg:hidden">
+          <div
+            role="tablist"
+            className="grid grid-cols-5 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1"
           >
-            Ball Feed
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab('predict')}
-            className={`rounded-xl py-2 text-xs font-bold transition ${
-              mobileTab === 'predict'
-                ? 'bg-emerald-500 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Predict
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab('leaderboard')}
-            className={`rounded-xl py-2 text-xs font-bold transition ${
-              mobileTab === 'leaderboard'
-                ? 'bg-emerald-500 text-slate-950 shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Leaderboard
-          </button>
-        </div>
+            {MOBILE_TABS.map((tab) => {
+              const selected = mobileTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={selected}
+                  onClick={() => setMobileTab(tab.id)}
+                  className={`rounded-xl py-2 text-[11px] font-bold transition ${
+                    selected
+                      ? 'bg-emerald-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
 
         {/* Mobile Active Panel */}
-        <div className="lg:hidden">
-          {mobileTab === 'feed' && <BallFeed balls={balls} loading={matchLoading} />}
-          {mobileTab === 'predict' && (
-            <PredictionsPanel
-              match={match}
-              balls={balls}
-              user={auth.user}
-              predictions={predictions}
-              loading={predictionsLoading}
-              onSubmitPrediction={handleSubmitPrediction}
-              onRequireAuth={() => setAuthModalOpen(true)}
-            />
-          )}
-          {mobileTab === 'leaderboard' && (
-            <LeaderboardTab
-              leaderboard={leaderboard}
-              loading={leaderboardLoading}
-              error={leaderboardError}
-              currentUserId={auth.user?.id}
-              onRetry={loadLeaderboard}
-            />
+        <div className="lg:hidden" role="tabpanel">
+          {mobileTab === 'feed' ? (
+            <BallFeed balls={balls} loading={matchLoading} />
+          ) : (
+            renderSidePanel(mobileTab)
           )}
         </div>
 
         {/* Desktop 2-Column View */}
         <div className="hidden gap-5 lg:grid lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <section className="lg:col-span-7" aria-label="Ball-by-ball commentary feed">
             <h2 className="mb-3 text-xs font-bold tracking-wider text-slate-400 uppercase">
-              Ball-by-Ball Commentary
+              Live Ball-by-Ball &amp; AI Commentary
             </h2>
             <BallFeed balls={balls} loading={matchLoading} />
-          </div>
+          </section>
 
-          <div className="lg:col-span-5">
-            <div className="mb-3 grid grid-cols-2 rounded-2xl border border-slate-800 bg-slate-900 p-1">
-              <button
-                type="button"
-                onClick={() => setDesktopSideTab('predict')}
-                className={`rounded-xl py-2 text-xs font-bold transition ${
-                  desktopSideTab === 'predict'
-                    ? 'bg-emerald-500 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Predict Over
-              </button>
-              <button
-                type="button"
-                onClick={() => setDesktopSideTab('leaderboard')}
-                className={`rounded-xl py-2 text-xs font-bold transition ${
-                  desktopSideTab === 'leaderboard'
-                    ? 'bg-emerald-500 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Leaderboard
-              </button>
+          <aside className="lg:col-span-5" aria-label="Predictions, Leaderboard, Chat, and Ask AI">
+            <div
+              role="tablist"
+              aria-label="Interactive match tools"
+              className="mb-3 grid grid-cols-4 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1"
+            >
+              {SIDE_TABS.map((tab) => {
+                const selected = desktopSideTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    type="button"
+                    aria-selected={selected}
+                    onClick={() => setDesktopSideTab(tab.id)}
+                    className={`rounded-xl py-2 text-xs font-bold transition ${
+                      selected
+                        ? 'bg-emerald-500 text-slate-950 shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            {desktopSideTab === 'predict' ? (
-              <PredictionsPanel
-                match={match}
-                balls={balls}
-                user={auth.user}
-                predictions={predictions}
-                loading={predictionsLoading}
-                onSubmitPrediction={handleSubmitPrediction}
-                onRequireAuth={() => setAuthModalOpen(true)}
-              />
-            ) : (
-              <LeaderboardTab
-                leaderboard={leaderboard}
-                loading={leaderboardLoading}
-                error={leaderboardError}
-                currentUserId={auth.user?.id}
-                onRetry={loadLeaderboard}
-              />
-            )}
-          </div>
+            <div role="tabpanel">{renderSidePanel(desktopSideTab)}</div>
+          </aside>
         </div>
       </main>
 

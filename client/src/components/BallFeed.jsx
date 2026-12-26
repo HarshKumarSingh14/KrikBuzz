@@ -79,8 +79,19 @@ export default function BallFeed({ balls, loading }) {
     );
   }
 
+  const newestBall = balls[0];
+
   return (
     <div className="space-y-2.5">
+      {newestBall && (
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          Over {formatDeliveryNotation(newestBall)}, {newestBall.bowler} to {newestBall.batsman},{' '}
+          {newestBall.isWicket
+            ? `Wicket (${newestBall.wicketType})`
+            : `${newestBall.runs} run${newestBall.runs === 1 ? '' : 's'}`}
+          . {newestBall.commentary || ''}
+        </div>
+      )}
       {balls.map((ball) => {
         const badge = getBallBadge(ball);
         return (
@@ -121,18 +132,23 @@ export default function BallFeed({ balls, loading }) {
                 <span className="text-white">{ball.batsman}</span>
               </p>
 
-              <p className="mt-0.5 text-xs text-slate-400">
-                {ball.commentary
-                  ? ball.commentary
-                  : ball.isWicket
-                  ? `OUT (${ball.wicketType}) — ${ball.dismissedPlayer || ball.batsman} departs!`
-                  : ball.extras
-                  ? `${ball.extras === 'wide' ? 'Wide ball' : 'No-ball'}, ${ball.runs} run${
-                      ball.runs === 1 ? '' : 's'
-                    } added.`
-                  : ball.runs === 0
-                  ? 'Dot ball, solid defence.'
-                  : `${ball.runs} run${ball.runs === 1 ? '' : 's'} scored.`}
+              <p className="mt-0.5 text-xs text-slate-300">
+                {ball.commentary ? (
+                  ball.commentary
+                ) : (
+                  <span className="text-slate-400">
+                    {ball.isWicket
+                      ? `OUT (${ball.wicketType}) — ${ball.dismissedPlayer || ball.batsman} departs!`
+                      : ball.extras
+                      ? `${ball.extras === 'wide' ? 'Wide ball' : 'No-ball'}, ${ball.runs} run${
+                          ball.runs === 1 ? '' : 's'
+                        } added.`
+                      : ball.runs === 0
+                      ? 'Dot ball, solid defence.'
+                      : `${ball.runs} run${ball.runs === 1 ? '' : 's'} scored.`}{' '}
+                    <span className="ml-1 italic text-slate-500">Generating AI commentary…</span>
+                  </span>
+                )}
               </p>
             </div>
           </article>

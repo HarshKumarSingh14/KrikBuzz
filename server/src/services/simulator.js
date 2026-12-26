@@ -3,7 +3,8 @@ const Ball = require('../models/Ball');
 const env = require('../config/env');
 const { computeInningsStats, buildMatchScoreboard } = require('./scoreboard');
 const { scoreCompletedOver, getMatchLeaderboard } = require('./predictions');
-const { broadcastBall, broadcastLeaderboard } = require('./wsHub');
+const { generateBallCommentary } = require('./commentary');
+const { broadcastBall, broadcastLeaderboard, broadcastCommentary } = require('./wsHub');
 
 const DEMO_MATCH_ID = 'demo';
 
@@ -329,6 +330,23 @@ async function generateNextBall(matchId) {
     const matchSnapshot = await buildMatchScoreboard(match);
 
     broadcastBall(match.matchId, ballDTO, matchSnapshot);
+
+    // Non-blocking background AI commentary generation + WS update
+    generateBallCommentary(ballDTO, matchSnapshot)
+      .then(async (commentary) => {
+        await Ball.updateOne(
+          { matchId: ballDTO.matchId, seq: ballDTO.seq },
+          { $set: { commentary } }
+        );
+        broadcastCommentary(ballDTO.matchId, {
+          matchId: ballDTO.matchId,
+          seq: ballDTO.seq,
+          commentary,
+        });
+      })
+      .catch((err) => {
+        console.error(`Commentary error for seq ${ballDTO.seq}:`, err.message);
+      });
 
     if (overCompleted && updatedLeaderboard) {
       broadcastLeaderboard(match.matchId, {

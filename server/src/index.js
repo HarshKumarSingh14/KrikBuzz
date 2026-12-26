@@ -3,6 +3,7 @@ const env = require('./config/env');
 const { connectDB } = require('./config/db');
 const app = require('./app');
 const Prediction = require('./models/Prediction');
+const ChatMessage = require('./models/ChatMessage');
 const { attachWebSocketServer } = require('./services/wsHub');
 const {
   DEMO_MATCH_ID,
@@ -15,7 +16,7 @@ async function start() {
   await connectDB();
   console.log('Connected to MongoDB');
 
-  await Prediction.syncIndexes();
+  await Promise.all([Prediction.syncIndexes(), ChatMessage.syncIndexes()]);
   await ensureDemoMatch();
 
   const server = http.createServer(app);

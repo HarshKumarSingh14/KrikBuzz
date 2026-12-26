@@ -87,3 +87,22 @@ export function submitPrediction(matchId, { innings, over, bucket }, token) {
     token,
   });
 }
+
+export function fetchChatMessages(matchId) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`);
+}
+
+export function sendChatMessage(matchId, text, token) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+    method: 'POST',
+    body: { text },
+    token,
+  });
+}
+
+export function askMatch(matchId, question) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+    method: 'POST',
+    body: { question },
+  });
+}
