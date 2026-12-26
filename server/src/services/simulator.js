@@ -168,6 +168,12 @@ function rollDeliveryOutcome() {
 async function ensureDemoMatch() {
   const existing = await Match.findOne({ matchId: DEMO_MATCH_ID });
   if (existing) {
+    if (existing.currentCycle > 2) {
+      await Ball.deleteMany({
+        matchId: DEMO_MATCH_ID,
+        cycle: { $lt: existing.currentCycle - 1 },
+      });
+    }
     return existing;
   }
   return Match.create(DEFAULT_DEMO_MATCH);
@@ -196,6 +202,12 @@ async function generateNextBall(matchId) {
         result: null,
       };
       await match.save();
+      if (match.currentCycle > 2) {
+        Ball.deleteMany({
+          matchId: match.matchId,
+          cycle: { $lt: match.currentCycle - 1 },
+        }).catch(() => {});
+      }
     } else if (match.status === 'scheduled') {
       match.status = 'live';
       await match.save();

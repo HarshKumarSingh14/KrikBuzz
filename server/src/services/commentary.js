@@ -71,7 +71,7 @@ async function generateBallCommentary(ballDTO, matchSnapshot) {
     prompt: `Ball data:\n${JSON.stringify(structuredFacts)}`,
     temperature: 0.4,
     maxOutputTokens: 60,
-    timeoutMs: 3500,
+    timeoutMs: 5000,
   });
 
   if (aiResult.ok) {

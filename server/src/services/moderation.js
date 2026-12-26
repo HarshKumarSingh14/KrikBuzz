@@ -34,7 +34,7 @@ async function moderateChatMessage(text) {
     temperature: 0,
     maxOutputTokens: 100,
     responseMimeType: 'application/json',
-    timeoutMs: 3500,
+    timeoutMs: 5000,
   });
 
   if (aiResult.ok) {

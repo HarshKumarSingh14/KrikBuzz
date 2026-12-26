@@ -30,6 +30,31 @@ function safeSend(ws, payloadObj) {
   }
 }
 
+function ballDocToDTO(doc) {
+  return {
+    id: doc._id.toString(),
+    matchId: doc.matchId,
+    cycle: doc.cycle,
+    seq: doc.seq,
+    innings: doc.innings,
+    over: doc.over,
+    ballInOver: doc.ballInOver,
+    batsman: doc.batsman,
+    nonStriker: doc.nonStriker,
+    bowler: doc.bowler,
+    runs: doc.runs,
+    batterRuns: doc.batterRuns,
+    extraRuns: doc.extraRuns,
+    extras: doc.extras,
+    isLegal: doc.isLegal,
+    isWicket: doc.isWicket,
+    wicketType: doc.wicketType,
+    dismissedPlayer: doc.dismissedPlayer,
+    timestamp: doc.timestamp,
+    commentary: doc.commentary,
+  };
+}
+
 function attachWebSocketServer(httpServer) {
   if (wssInstance) {
     return wssInstance;
@@ -37,6 +62,13 @@ function attachWebSocketServer(httpServer) {
 
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
   wssInstance = wss;
+
+  httpServer.once('close', () => {
+    if (wssInstance === wss) {
+      wssInstance = null;
+    }
+    wss.close();
+  });
 
   wss.on('connection', async (ws, req) => {
     let clientEntry = null;
@@ -105,7 +137,9 @@ function attachWebSocketServer(httpServer) {
       const replayBalls = await Ball.find({
         matchId,
         seq: { $gt: sinceSeq },
-      }).sort({ seq: 1 });
+      })
+        .sort({ seq: 1 })
+        .lean();
 
       if (ws.readyState !== WebSocket.OPEN) {
         return;
@@ -119,7 +153,7 @@ function attachWebSocketServer(httpServer) {
           safeSend(ws, {
             type: 'ball',
             seq: ball.seq,
-            ball: ball.toDTO(),
+            ball: ballDocToDTO(ball),
           });
           clientEntry.lastSentSeq = ball.seq;
         }
@@ -169,11 +203,19 @@ function attachWebSocketServer(httpServer) {
       }
     }
   }, 30000);
+  if (heartbeatTimer.unref) {
+    heartbeatTimer.unref();
+  }
 
   wss.on('close', () => {
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
+    }
+    for (const set of clientsByMatch.values()) {
+      for (const client of set) {
+        client.ws.terminate();
+      }
     }
     clientsByMatch.clear();
   });
